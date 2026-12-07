@@ -1,0 +1,14 @@
+boundary_event,transition_count
+new_deliverable,5
+approval,2
+epistemic_correction,1
+artifact_feedback,1
+expert_feedback,1
+joint_planning,1
+user_supplied_plan,1
+implementation_correction,1
+constraint_addition,1
+external_information_handoff,1
+quality_feedback,1
+external_failure,1
+expert_contribution,1

@@ -1,0 +1,6 @@
+duckdb>=1.4,<2
+pandas>=2.2,<4
+plotly>=6,<8
+pytest>=8,<10
+streamlit>=1.50,<2
+jsonschema>=4,<5

@@ -1,0 +1,17 @@
+session_id,phase_count,mode_count,multiple_phases,mode_transition
+1b7ccab8-ec8b-4190-a326-8ac18b30ec31,2,2,True,True
+32d51142-6e72-47b7-869b-bde2cf24d6a5,1,1,False,False
+4425b5ab-a85e-45d9-9920-5ca7afe3b142,7,3,True,True
+5ea5a638-81a2-460c-83d6-27a61951e9bb,4,2,True,True
+64b500b1-5c97-4f4a-b76c-9a76ddac921a,2,2,True,True
+657677e5-21cf-456f-8a61-9efa49c7d014,2,1,True,False
+6b009d35-fbc2-4c38-9644-8ff7cafa5d49,2,2,True,True
+8afec3a3-c979-4bf7-86ac-2c01ae59b51d,3,2,True,True
+9723823a-1421-4416-b22a-daa3e2f2db03,3,2,True,True
+a5f1e4e6-ff53-439f-8458-91d1e4385c08,1,1,False,False
+a77a6e84-2cb9-4ad7-aae5-562e13acdfe7,3,3,True,True
+b5d99080-664f-40ed-a34b-ac9110f8f0aa,1,1,False,False
+b7bb938b-f669-47f5-9715-ab586a01f744,5,3,True,True
+c763413b-6ce6-4d8d-a426-612abd75fc05,1,1,False,False
+ddae117a-35dc-4240-8ee5-05e9f4f19c0f,5,2,True,True
+e9757a42-970b-4e4c-9532-ec0025e308c0,3,2,True,True

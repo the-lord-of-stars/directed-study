@@ -1,0 +1,11 @@
+{
+  "taxonomy_version": "v1.1.0",
+  "prompt_version": "v1.0.0",
+  "annotation_schema_version": "v1.0.0",
+  "compact_view_version": "v1.0.0",
+  "prompt_versions": {
+    "full_annotation_v1": "v1.0.0",
+    "phase_only_sonnet_v1": "v1.1.0"
+  },
+  "notes": "Model identity is NOT fixed here. It is run-level provenance: recorded per record (model_name field, filled from the actual `user_4b5ab5fd -p` response model, not the --model alias requested) and per batch in analysis_full/logs/run_ledger.jsonl. Production policy as of the Sonnet-first-100 shard: deterministic Python handles preprocessing/compact-view/eligibility/aggregation (transitions, mode_trajectory, dominant_observed_mode, phase_count derived in Python, never requested from the model); Sonnet is called only for phase segmentation, observed_autonomy_mode, boundary_event, task_phase_family, confidence, evidence_turn_ids, and a short rationale, via the phase_only_sonnet_v1 prompt. See analysis_full/reports/haiku_qualification_test_isolated_full.json for why Haiku was rejected (weighted kappa -0.017 vs the reviewed pilot). taxonomy_version v1.1.0 / phase_only_sonnet_v1 v1.1.0 (2026-09-22): added task_phase_family to Sonnet's per-phase output (task_phase is now derived from task_phase_family in Python, not from boundary_event); added explicit L1-vs-L4 decision rules; boundary_event is now enforced by an exact enum in the structured-output schema plus canonical-source-of-truth normalization (analysis_full/scripts/taxonomy.py) that fails validation rather than defaulting unmappable values to 'other'. The existing 100-session Sonnet-first-100 shard predates this version and was NOT automatically rewritten -- see analysis_full/reports/sonnet_first_100_migration_plan.md. Bump taxonomy_version/compact_view_version/a prompt_versions entry on any rubric, compaction, or prompt wording change; never overwrite a prior annotation_version's rows in place."
+}

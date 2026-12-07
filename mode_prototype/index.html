@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Collaboration Modes</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">◐</span> Collaboration Modes</div>
+    <div class="top-controls">
+      <label>User <input id="user-id" size="8"></label>
+      <label>Router
+        <select id="router-kind">
+          <option value="heuristic">Heuristic</option>
+          <option value="prefill">Prefill model</option>
+        </select>
+      </label>
+      <label hidden>Endpoint <input id="endpoint" size="22"></label>
+      <label>Window <input id="window" type="number" min="1" max="50"></label>
+      <button id="toggle-research" class="ghost" aria-pressed="false">Research panel</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="rail" aria-label="Planned subtasks">
+      <div class="rail-title">Planner</div>
+      <div id="plan-goal" class="plan-goal"></div>
+      <ol id="scenarios" class="scenario-list"></ol>
+    </nav>
+
+    <main>
+      <section class="turn-head">
+        <div class="turn-text">
+          <div id="turn-meta" class="eyebrow"></div>
+          <h1 id="turn-title"></h1>
+          <p id="turn-summary" class="lede"></p>
+        </div>
+        <div class="turn-actions">
+          <button id="takeover" class="ghost">I'll do it myself</button>
+          <button id="finish" class="primary">Finish turn</button>
+        </div>
+      </section>
+
+      <div class="switcher-row">
+        <nav id="tabs" class="switcher" role="tablist" aria-label="Collaboration mode"></nav>
+      </div>
+      <details id="why" class="why"></details>
+
+      <div id="stage" class="stage"></div>
+    </main>
+
+    <aside id="research" class="research" hidden>
+      <div class="research-block">
+        <div class="rail-title">Golden-item surfacing</div>
+        <div id="surfacing"></div>
+      </div>
+      <div class="research-block">
+        <div class="rail-title">History window</div>
+        <div id="stats" class="muted"></div>
+        <table class="history">
+          <thead><tr><th>Task</th><th>Rec.</th><th>Chosen</th><th>Outcome</th></tr></thead>
+          <tbody id="history"></tbody>
+        </table>
+        <div class="row">
+          <button id="export" class="ghost small">Export JSONL</button>
+          <button id="reset" class="ghost small">Reset user</button>
+        </div>
+      </div>
+      <div class="research-block">
+        <div class="rail-title">Interaction log</div>
+        <ul id="log" class="log"></ul>
+      </div>
+    </aside>
+  </div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

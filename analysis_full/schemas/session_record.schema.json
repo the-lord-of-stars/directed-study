@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "session_record",
+  "type": "object",
+  "required": ["session_id", "eligibility_stratum", "annotation_version", "run_timestamp"],
+  "properties": {
+    "session_id": {"type": "string"},
+    "user_id": {"type": ["string", "null"]},
+    "repo_id": {"type": ["string", "null"]},
+    "eligibility_stratum": {"type": "string", "enum": [
+      "empty_or_corrupt", "single_turn_or_no_agent_response", "short_valid",
+      "multi_turn_valid", "interaction_rich"]},
+    "not_annotatable": {"type": "boolean"},
+    "not_annotatable_reason": {"type": ["string", "null"]},
+    "task_summary": {"type": "string"},
+    "task_family": {"type": ["string", "null"]},
+    "cleaned_human_prompts": {"type": "integer"},
+    "assistant_responses": {"type": "integer"},
+    "phase_count": {"type": "integer"},
+    "mode_trajectory": {"type": "array", "items": {"type": "string"}},
+    "dominant_observed_mode": {"type": "string"},
+    "has_multiple_meaningful_phases": {"type": "boolean"},
+    "has_mode_transition": {"type": "boolean"},
+    "annotation_context_method": {"type": "string", "enum": ["full", "hierarchical", "not_applicable"]},
+    "annotation_version": {"type": "string"},
+    "prompt_version": {"type": "string"},
+    "model_name": {"type": "string"},
+    "run_timestamp": {"type": "string"},
+    "source_fingerprint": {"type": ["string", "null"]}
+  }
+}

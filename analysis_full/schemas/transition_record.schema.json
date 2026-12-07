@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "transition_record",
+  "type": "object",
+  "required": ["session_id", "from_phase_id", "to_phase_id", "from_mode", "to_mode",
+    "is_mode_transition", "boundary_event", "confidence", "annotation_version"],
+  "properties": {
+    "session_id": {"type": "string"},
+    "from_phase_id": {"type": "integer"},
+    "to_phase_id": {"type": "integer"},
+    "from_mode": {"type": "string"},
+    "to_mode": {"type": "string"},
+    "is_mode_transition": {"type": "boolean"},
+    "boundary_event": {"type": "string"},
+    "trigger_description": {"type": "string"},
+    "human_interventions": {"type": "array", "items": {"type": "string"}},
+    "agent_response_strategy": {"type": "string"},
+    "transition_scope": {"type": "string", "enum": [
+      "single_action", "current_subtask", "current_phase",
+      "session_remainder", "repository_or_cross_session", "unclear"]},
+    "evidence_turn_ids": {"type": "array", "items": {"type": "integer"}},
+    "confidence": {"type": "string", "enum": ["High", "Medium", "Low", "Insufficient evidence"]},
+    "annotation_version": {"type": "string"}
+  }
+}

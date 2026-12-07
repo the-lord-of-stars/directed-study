@@ -1,0 +1,28 @@
+# raw and derived data that must not be published
+data/
+analysis_full/normalized_sessions/
+analysis_full/compact_views/
+analysis_full/export_babel*/
+analysis_full/failures/
+analysis_full/logs/
+*.parquet
+
+# secrets
+.env
+*.key
+credentials*.json
+
+# python / latex / os
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+final_report/latex/*.aux
+final_report/latex/*.log
+final_report/latex/*.bbl
+final_report/latex/*.blg
+final_report/latex/*.fdb_latexmk
+final_report/latex/*.fls
+final_report/latex/*.out
+final_report/latex/main.pdf
+.DS_Store

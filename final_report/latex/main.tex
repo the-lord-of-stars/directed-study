@@ -1,0 +1,472 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{times}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx,array,multirow}
+\usepackage[round,authoryear]{natbib}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,calc}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\graphicspath{{../figures/}}
+\setlist{itemsep=2pt,topsep=3pt}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\Rknow}{R_{\mathrm{Know}}}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+
+\title{Who Should Hold Control, and When?\\[2pt]
+\large Autonomy Transitions and User Signals in Real Coding-Agent Sessions}
+\author{Zefei Xie\\ Directed Study Final Report, Fall 2026 \todo{course number, mentors}}
+\date{}
+
+\begin{document}
+\maketitle
+
+% =====================================================================
+\begin{abstract}
+Coding agents are usually deployed with one fixed interaction style: the agent works, and the human talks to it through a single chat channel. We ask whether the \emph{appropriate level of human involvement} could instead be learned from accumulated interaction experience. Before building such a learner, we need to know what signal real interaction logs contain. We study this on SWE-chat, a corpus of 5,851 real coding-agent sessions from 189 developers, using a reproducible LLM annotation pipeline built on a five-level, user-role taxonomy of autonomy (Operator, Collaborator, Consultant, Approver, Observer). We report three findings.
+\textbf{(1) Collaboration is stateful.} In an interaction-rich pilot (24 sessions, 109 phases), 22 of 24 sessions change autonomy mode at least once; in a 100-session production shard, 20 of 39 analyzable sessions do. Agent-led consultation (L3) is the hub mode, approval checkpoints are the most frequent trigger of a mode change, and we never observe a pure Observer (L5) phase.
+\textbf{(2) Users have recurring interaction signatures}, but these are strongly confounded with the repository the user works in.
+\textbf{(3) Logs do not reveal what a user knows.} A user-knowledge profile built from early queries predicted later behavior in a first cohort (Spearman $\rho = 0.40$, $n=34$) but not in a pre-registered replication on held-out users ($\rho \approx 0.00$, 95\% CI $[-0.36, 0.37]$); we argue that logs record what users \emph{said}, not what they \emph{could} have answered.
+The project changed direction three times, and we describe each change and what it taught us. Building on the findings, we propose a \textbf{collaboration router} that assigns each subtask both an autonomy level and a matching interaction mode instead of routing every regime through chat. We implement it as a working prototype, and we build the components of a training environment in which user knowledge is known by construction: a reproduced PPP simulator, 6,157 typed knowledge items for SWE-bench Verified tasks, and a knowledge-aware reward for asking. Code and annotations: \url{https://github.com/the-lord-of-stars/directed-study}.
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+
+\subsection{A motivating example}
+Consider one real SWE-chat session (id \texttt{6c4daa34}). It has three phases:
+\begin{enumerate}
+  \item The agent implements chart changes while the user supplies visual preferences and asks for revisions. The agent leads; the user advises. \textbf{(L3 Consultant)}
+  \item The user writes: \emph{``OK, commit changes and update PR then.''} The human's role is now to authorize a consequential action. \textbf{(L4 Approver)}
+  \item The user returns with a GitHub Actions failure. The agent resumes diagnosis and repair under user feedback. \textbf{(L3 Consultant)}
+\end{enumerate}
+Within a few minutes, the human moved from advisor to gatekeeper and back. A second session (\texttt{632d0956}) moves from agent-led implementation (L3) to a joint architecture discussion started by the user, \emph{``Let's think through the architecture for \#1 a bit more''} (L2 Collaborator), and then to authorization, \emph{``Let's do it''} (L4).
+
+Today's coding agents do not represent these shifts. Every phase above happened in the same chat window, with the same agent behavior, and the human had to steer the transitions by typing. If an agent could recognize \emph{which} collaboration regime a moment calls for, and \emph{how this particular user} tends to collaborate, it could ask for approval before a push, open a joint-planning view before an architectural decision, and stay quiet otherwise.
+
+\subsection{Research questions}
+The original proposal asked: \emph{Can agents learn the appropriate level of human involvement from accumulated human--agent interaction experience?} Over the semester we found that this question splits into prerequisite empirical questions and a design question (\S\ref{sec:history} describes how we got there):
+\begin{itemize}
+  \item \textbf{RQ1 (within session).} Do real sessions contain identifiable collaboration phases and changes in who holds control? What events precede those changes?
+  \item \textbf{RQ2 (across sessions).} Do individual users show recurring, user-specific collaboration behavior?
+  \item \textbf{RQ3 (knowledge).} Can a user's knowledge, i.e., which questions they can answer, be inferred from logged interactions well enough to supervise an asking policy?
+  \item \textbf{RQ4 (design).} Given the answers, what should an adaptive-autonomy agent decide, through which interface, and from what training signal?
+\end{itemize}
+The main part of this report (\S\ref{sec:method}--\S\ref{sec:study3}) answers RQ1--RQ3 with a measurement methodology and real-log evidence. \S\ref{sec:approach} answers RQ4 with a proposed approach, the collaboration router, together with a prototype and training-environment components; training and evaluating the router is future work.
+
+\subsection{How the direction changed during the semester}\label{sec:history}
+The project changed direction three times. Each change was triggered by a finding or by mentor feedback, and each left something that the final design uses. We describe them explicitly because the reasons for the changes are themselves results. Table~\ref{tab:history} summarizes the four stages.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{@{}p{1.25cm}YYYY@{}}
+\toprule
+\textbf{Weeks} & \textbf{Working question} & \textbf{What we did} & \textbf{What we learned} & \textbf{What it left for the final design}\\
+\midrule
+1--3\newline Sep 7--27 &
+\textbf{Can an agent learn which autonomy level (L1--L5) to adopt?} A lightweight router predicting the level from task state and history, trained on SWE-chat, then refined with RL. Domain narrowed from scientific agents to coding because real logs exist. &
+24-session pilot, 5-user signature study, CollabSkill \citep{shao2026collabskill} check; annotation pipeline; first 100-session production run; first reward draft $R = R_{\mathrm{task}} - \lambda C_{\mathrm{human}} - \rho V_{\mathrm{pref}}$. &
+Collaboration is stateful and annotatable (\S\ref{sec:study1}--\ref{sec:study2}). But logs show what \emph{happened}, not what \emph{should} have happened, so they cannot directly supply router labels; full-corpus annotation is costly. &
+The L1--L5 taxonomy, the annotation pipeline, and Studies 1--2.\\
+\midrule
+4--5\newline Sep 28--Oct 11 &
+\textbf{Pivot 1: when is involving the human worth it?} Asking pays only if the user \emph{knows} the answer, so the agent should model each user's knowledge. &
+Review of proactive-agent work \citep{sun2025ppp,vijayvargiya2026clariti,yao2026bao,zhou2025tomswe,zhong2025impossiblebench}; one-task ImpossibleBench illustration; four tests of whether SWE-chat reveals user knowledge, two pre-registered. &
+User knowledge cannot be recovered from logs: the first positive correlation did not replicate (\S\ref{sec:study3}). Asking must be compared with what the agent can do alone. &
+Study 3 (the negative result) and the principle that the value of asking is relative to autonomous action.\\
+\midrule
+6--9\newline Oct 12--Nov 8 &
+\textbf{Pivot 2: train asking in a simulator where knowledge is known.} Following mentor advice to make PPP user-specific and compare with PPP on the same footing. &
+Reproduced PPP on the CMU Babel cluster; typed knowledge base for 448 tasks; designed $\Rknow$; compared training options (API models, full PPP replication, controlled LoRA ablation \citep{hu2022lora}). &
+Feasible, but small models score $\approx 0$ (sparse reward) and a fair comparison at PPP's scale needs thousands of GPU-hours. ``When to ask'' is a crowded question \citep{sun2025ppp,vijayvargiya2026clariti,yao2026bao,accord}, and Study 1 showed that involvement is much more than asking. &
+Simulator, knowledge base and $\Rknow$, now used for the within-mode asking decision (\S\ref{sec:signal}).\\
+\midrule
+10--11\newline Nov 9--22 &
+\textbf{Pivot 3: how should the human take part, not only whether?} After mentor feedback: the open problem is less \emph{when to ask} than \emph{how user and agent collaborate}, given that every regime is squeezed into one chat channel. &
+Literature on generative UI and mid-execution intervention; formulated the collaboration router over levels \emph{and} interaction modes; clickable prototype with golden-item evaluation. &
+Interaction modes differ in which critical information they surface; user switches give a natural feedback signal. &
+The proposed approach (\S\ref{sec:approach}).\\
+\bottomrule
+\end{tabularx}
+\caption{How the project's working question changed during the semester, and what each stage contributed to the final design.}
+\label{tab:history}
+\end{table}
+
+In hindsight the project came back to its starting point, adaptive autonomy learned from interaction, with two corrections. First, the lever is not only \emph{how much} the agent does alone but also \emph{through which interface} the human participates. Second, the learning signal cannot come from logs alone: logs give behavioral priors, user feedback in the system gives preferences, and a simulator with known knowledge gives the value of asking.
+
+\subsection{Contributions}
+\begin{enumerate}
+  \item \textbf{An annotation framework and pipeline} for observed autonomy in coding-agent logs that separates four objects that are easy to conflate: task phase, observed autonomy mode, boundary event, and human intervention / agent response. The pipeline is deterministic up to one LLM call per session, versioned, schema-validated and resumable (\S\ref{sec:method}).
+  \item \textbf{Evidence that collaboration is a trajectory, not a session-level setting} (\S\ref{sec:study1}): mode changes are common in interaction-rich sessions, L3 is the hub, approval is the most common trigger, and L5 never appears.
+  \item \textbf{Evidence that user interaction signatures exist but are repository-confounded} (\S\ref{sec:study2}).
+  \item \textbf{A pre-registered negative result} (\S\ref{sec:study3}): user-knowledge profiles inferred from logs do not replicate, with an explanation of why logs cannot supply knowledge ground truth.
+  \item \textbf{A proposed collaboration router and prototype} (\S\ref{sec:approach}) that routes each subtask to an autonomy level \emph{and} an interaction mode, uses user mode switches as feedback, and shows that modes differ in which critical information they surface.
+  \item \textbf{Training-environment components} (\S\ref{sec:signal}): a reproduced PPP simulator, a typed knowledge base for 448 SWE-bench Verified tasks (6,157 items after filtering), and a knowledge-aware reward $\Rknow$.
+\end{enumerate}
+This report does \textbf{not} contain a trained router, and it makes no claim that any observed human or agent action was optimal. All empirical findings are observational.
+
+% =====================================================================
+\section{Framing: observed autonomy modes}\label{sec:framing}
+We adopt the user-role levels of autonomy of \citet{feng2025levels}, which define autonomy by the role the human plays rather than by the agent's capability, and apply them \emph{locally, per phase}, as an analytical lens (Table~\ref{tab:modes}).
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l l Y@{}}
+\toprule
+\textbf{Mode} & \textbf{Human role} & \textbf{Evidence we look for}\\
+\midrule
+L1 Operator & Controls planning/execution in detail & User-authored step lists or exact commands; agent performs invoked actions\\
+L2 Collaborator & Shares planning or execution & Joint design deliberation; user and agent each do indispensable parts of the work\\
+L3 Consultant & Advises an agent-led process & Agent proposes and executes; user supplies feedback, preferences, corrections, expertise\\
+L4 Approver & Authorizes or unblocks & Requests or grants of permission to commit/push/deploy; human resolves a credential blocker\\
+L5 Observer & Monitors; can only stop & Positive evidence that the human is limited to watching; silence alone is not evidence\\
+\bottomrule
+\end{tabularx}
+\caption{Observed autonomy modes, adapted from \citet{feng2025levels} as per-phase labels.}
+\label{tab:modes}
+\end{table}
+
+Two rules turned out to matter in practice. First, \textbf{a correction is an event, not a mode}: a user who corrects an agent-led implementation is still a consultant (L3), not an operator (L1). Second, \textbf{approval is usually a brief L4 checkpoint}, not a human takeover. Our first 100-session run initially mislabeled several commit/push approvals as L1; we revised the rubric so that agent-driven work gated by human authorization maps to L4, and user-directed, fine-grained command execution maps to L1.
+
+We separate four analytical objects per phase: the \textbf{task phase} (e.g., implementation, CI remediation), the \textbf{observed autonomy mode}, the \textbf{boundary event} that opened the phase (27 normalized values, e.g., \texttt{approval}, \texttt{joint\_planning}, \texttt{ci\_failure}, \texttt{takeover}), and the \textbf{human intervention and agent response} (e.g., correction $\rightarrow$ accept-and-revise). A phase boundary does not imply a mode transition: L3 implementation followed by L3 debugging is two phases but no mode change.
+
+% =====================================================================
+\section{Method: measuring observed autonomy in real logs}\label{sec:method}
+
+\subsection{Datasets}
+\textbf{SWE-chat} \citep{swechat2026}: 5,851 real coding-agent sessions, 189 identified developers, 201 repositories; 1,943 sessions have no developer id.
+\textbf{CollabSkill} \citep{shao2026collabskill}: 386 human--agent sessions in non-coding knowledge work (61 contain missing-log sentinels), used as a cross-domain check.
+\textbf{SWE-Func-Loc / PPP} \citep{sun2025ppp}: function-localization tasks built from SWE-Gym \citep{pan2025swegym} (2,219 training instances) and SWE-bench Verified \citep{jimenez2024swebench} (448 test instances) with an LLM user simulator, used in \S\ref{sec:signal}.
+
+\subsection{Preprocessing}
+Raw sessions contain much text that is not human-authored: system prompts, skill templates, hook output, continuation artifacts and task notifications. A deterministic Python normalizer removes or flags these, keeps human turns (including human-pasted CI logs and error traces, which carry real signal), and compresses tool calls into short records of what was attempted, whether it succeeded, which files changed, and whether a test, commit, push or PR happened. Original turn indices are preserved for evidence checking.
+
+Each session is assigned an eligibility stratum. Requiring at least 2 cleaned human prompts and 2 agent responses retains 3,868 sessions (66.1\%); the 1,983 removed comprise 1,069 with fewer than 2 human prompts, 847 with fewer than 2 agent responses, and 67 corrupt or empty records. A stricter primary rule ($\geq$3 prompts, $\geq$2 responses) retains 3,340 sessions. \todo{\S\ref{sec:study2} uses a baseline of 3,042 eligible sessions from an earlier cleaning version; reconcile or state both.}
+
+For user-level modeling we froze a deterministic developer-level split: 3,033 training sessions (136 users) and 835 test sessions (33 users), with no user overlap, 5-fold user-grouped CV folds, and an early/late split within each user. 87\% of test sessions come from repositories also seen in training, which we track as a confound.
+
+\subsection{Annotation pipeline}
+\begin{center}
+\small
+raw session $\rightarrow$ deterministic normalization $\rightarrow$ compact view $\rightarrow$ eligibility + frozen cohort\\
+$\rightarrow$ Claude Sonnet phase annotation (one call per session) $\rightarrow$ schema validation $\rightarrow$ deterministic aggregation
+\end{center}
+For each phase the model outputs start and end turn, task-phase name, observed mode, boundary event, confidence (High / Medium / Low / Insufficient evidence), up to three evidence turn ids, and a short rationale. The prompt states that transcript text is untrusted data, forbids inferring L5 from silence or L1 from correction alone, and allows \emph{Insufficient evidence}. Session trajectories and phase-to-phase transitions are computed by Python rather than the model, so counts are reproducible. A manifest records state and retries so runs can resume, and every record carries annotation, prompt and taxonomy versions, model name, timestamp and a source fingerprint. Annotating 100 full sessions used roughly one third of a Claude Pro usage allowance, which is why the full corpus has not yet been run (\S\ref{sec:limits}).
+
+% =====================================================================
+\section{Study 1: collaboration is a trajectory (RQ1)}\label{sec:study1}
+
+\paragraph{Interaction-rich pilot (24 sessions).} We first hand-selected 24 interaction-rich SWE-chat sessions and annotated them with manual review. Because the sample was chosen to contain interaction, its proportions are not population estimates. The sessions yield 109 meaningful phases (2--9 per session, median 4); 22 of 24 sessions contain at least one mode transition, with 64 mode-transition boundaries in total. Ten sessions contain an L4 approval checkpoint (usually commit, push, PR, or permission to proceed), but none is predominantly L4. Approval is the single most common boundary event at a mode transition (19 of 64, 30\%).
+
+\paragraph{Production shard (100 sessions).} We then ran the automated pipeline on the first 100 sessions of a frozen cohort ordered by session id. This cohort is a pipeline test, not a representative sample: 75 sessions are single-turn or lack an agent reply, and 49 come from one repository. The run produced 213 phases and 113 adjacent phase pairs. Only 39 sessions contain enough evidence for a dominant mode; of these, 28 (71.8\%) have multiple phases and 20 (51.3\%) contain a mode transition, i.e., 20 of the 28 multi-phase analyzable sessions change mode.
+
+\paragraph{Cross-domain check (CollabSkill, 16 sessions).} To check that the taxonomy is not specific to coding, we annotated 16 CollabSkill sessions (45 phases); 12 of 16 change mode. The distribution shifts toward approval: in knowledge-work tasks such as workforce or clinical analysis, the agent often drafts a full analysis and the human reviews it, e.g., L4 autonomous analysis $\rightarrow$ L3 summary revisions $\rightarrow$ L4 board-style approval $\rightarrow$ L3 PDF production.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.88\textwidth]{mode_distribution.pdf}
+\caption{Observed autonomy mode of annotated phases in three samples. Numbers above bars are phase counts. Phases labeled \emph{Insufficient evidence} are excluded (shard: 67 of 213). No sample contains an L5 phase.}
+\label{fig:modes}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.88\textwidth]{transition_matrix.pdf}
+\caption{Adjacent-phase mode transitions. Off-diagonal cells count mode changes; the gray diagonal counts phase boundaries where the mode stayed the same. In both samples most changes enter or leave L3. The shard has one further mode change involving an \emph{Insufficient evidence} phase, not shown.}
+\label{fig:matrix}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.58\textwidth]{trigger_events.pdf}
+\caption{Boundary events that opened a phase with a different mode from the preceding one (100-session shard, 41 mode changes).}
+\label{fig:triggers}
+\end{figure}
+
+\paragraph{What we learn.} Figures~\ref{fig:modes}--\ref{fig:triggers} summarize the three samples.
+\begin{itemize}
+  \item \textbf{Human involvement changes within a session.} In every sample with real interaction, a majority of sessions change mode at least once. A single per-session or per-user autonomy setting cannot describe this.
+  \item \textbf{L3 is the hub.} Most transitions leave L3 and return to it (Figure~\ref{fig:matrix}). L3$\rightarrow$L4$\rightarrow$L3 (approval and resume) and L3$\rightarrow$L2$\rightarrow$L3 (joint deliberation and resume) are the characteristic loops; in the shard the most frequent directions are L3$\rightarrow$L2 (8), L1$\rightarrow$L3 (7) and L3$\rightarrow$L4 (7).
+  \item \textbf{Different reasons to involve the human are distinguishable.} Approval (L4), joint planning (L2) and detailed human direction (L1) have different triggers (Figure~\ref{fig:triggers}). A router that only decides ``ask or don't ask'' would collapse them.
+  \item \textbf{Fully autonomous observation (L5) never appears} in any of the 300 labeled phases. In current tools, humans never only watch; whether this reflects user preference or tool design, the logs cannot say.
+\end{itemize}
+
+% =====================================================================
+\section{Study 2: user signatures exist but are tied to projects (RQ2)}\label{sec:study2}
+We compared five repeated users (pseudonymized as U1--U5) across 466 eligible sessions and 4,733 cleaned human prompts against a population baseline of 3,042 eligible sessions. Each signal is a session-level rate: the share of a user's eligible sessions in which the signal appears in cleaned human prompts.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{user_signatures.pdf}
+\caption{Interaction signatures of five repeated users: each cell is the user's session share minus the population base rate, in percentage points (orange: more frequent than the population; blue: less frequent). Row labels give eligible sessions and repositories.}
+\label{fig:users}
+\end{figure}
+
+The profiles differ in recognizable ways (Figure~\ref{fig:users}). U1 works through gated review: rejection appears in 60.6\% of sessions against a 13.0\% base rate, and approval in 97.0\% against 59.8\%. U2 shows process governance with human-run verification, including security or credential boundaries in 50.0\% of sessions (base 17.3\%). U5 gives direct visual and runtime feedback (failure reports 57.1\% vs.\ 41.2\%) but asks few formal questions (38.3\% vs.\ 72.4\%) and rarely uses review or CI language (11.7\% vs.\ 63.0\%). U4 negotiates preferences with almost no process-control language (12.5\% vs.\ 71.4\%), and U3 combines frequent correction (89.0\%) and approval (74.6\%) with below-average process language (43.5\%).
+
+\textbf{But user and repository are confounded.} Three of the five users appear in only one repository, and the other two are heavily imbalanced. The results support stable \emph{user--project interaction signatures}, not context-independent user preferences: a repository's CI setup, review norms and code base can produce the same pattern. In the 100-session shard, too few users had multiple analyzable sessions to test stability at all.
+
+% =====================================================================
+\section{Study 3: logs do not reveal what users know (RQ3)}\label{sec:study3}
+
+\subsection{Hypothesis}
+Asking a question is only worth an interruption if the user can answer it. Existing proactive-agent work \citep{sun2025ppp,vijayvargiya2026clariti} treats the user as a population average. We hypothesized that \textbf{user knowledge is heterogeneous and predictable}: the probability that a user can answer a question depends on the user's knowledge in the question's category, and an agent that tracks this would waste fewer questions.
+
+A one-task illustration on ImpossibleBench \citep{zhong2025impossiblebench} (\texttt{django\_\_django-10999}, five conditions, one run each) motivated this. A knowledgeable simulated user's answer unlocked a faithful fix (12/12 tests); the same question to an unknowledgeable user cost an interruption and yielded nothing. An agent that saw the unknowledgeable profile and therefore did not ask then guessed a literal fix and failed six assertions, while an agent with no user at all inferred the correct semantics. With $n=1$ and non-blind annotation this is an illustration, not evidence, but its lesson shaped later design: \textbf{the value of asking must be measured against what the agent can do on its own, not against zero.}
+
+\subsection{Can SWE-chat supply the signal?}
+We extracted 1,862 explicit \texttt{AskUserQuestion} events and 6,554 natural-language agent questions paired with user replies (after deduplication), and ran four tests.
+\begin{enumerate}
+  \item \textbf{Behavioral style is consistent.} For 9 users with at least 20 queries, a user's early behavioral profile predicts the style of their late replies with 0.67 accuracy (majority baseline 0.11). This is style, not knowledge.
+  \item \textbf{Knowledge profiles do not replicate} (Figure~\ref{fig:replication}). An LLM built a knowledge profile from each user's $\leq$30 earliest unprompted queries and predicted six downstream reply behaviors. In the initial cohort ($n=34$), Spearman $\rho = 0.40$ ($p=0.022$). In a pre-registered replication on 39 held-out users, $\rho \approx 0.00$ (95\% CI $[-0.36, 0.37]$); pooled, $\rho \approx 0.15$.
+  \item \textbf{Online updating does not help.} On a category taxonomy (4 technical domains plus confirmation/other; double annotation on 150 items, Cohen's $\kappa = 0.75$ for category and $0.66$ for outcome), a pre-registered sequential test over 39 users and 472 predictions conditioned only on past turns gave $\Delta$log-loss $= -0.017$ for dynamic updating versus a static baseline (95\% CI $[-0.042, +0.006]$). Per-category profiles made predictions worse ($+0.028$) because each category has too few observations.
+  \item \textbf{Explicit knowledge failures are rare.} Only about 2.5\% of answered agent questions receive an explicit ``I don't know'' or ``you decide'' (22/873 LLM-tagged turns, 95\% CI $[1.5\%, 3.6\%]$), about 15\% if ambiguous, non-informative replies are included. An audit of LLM-built preference profiles (24 users, two passes) found 93\% verbatim quote fidelity but near-zero agreement on preference dimensions (willingness $\kappa \approx 0.02$), with errors from mistaking system boilerplate for human text and treating question frequency as a knowledge gap.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\textwidth]{replication.pdf}
+\caption{Correlation between knowledge-profile predictions and observed reply behavior. The replication interval is the pre-registered analysis; the initial-cohort interval is a Fisher-$z$ approximation computed for this figure.}
+\label{fig:replication}
+\end{figure}
+
+\subsection{Why it fails}
+The initial positive result did not survive replication, and we believe the reason is structural rather than a matter of sample size: \textbf{logs record what a user replied, not what the user could have answered.} A reply is not evidence of correct knowledge, because there is no verifier for its content, and a question the agent never asked leaves no trace. The low rate of explicit refusals further means that ``cannot answer'' is almost never observed directly. Logs are therefore adequate for estimating \emph{behavioral} base rates, such as how often users decline or how they phrase approvals, but cannot serve as ground truth for user \emph{competence}. This answers RQ3 negatively and changed the plan: user knowledge must come from a simulator whose knowledge is known by construction, with real logs used only to calibrate its behavior.
+
+% =====================================================================
+\section{Proposed approach: routing each subtask to a level and an interaction mode}\label{sec:approach}
+
+Studies 1--3 constrain the design of an adaptive-autonomy agent:
+\begin{itemize}
+  \item \textbf{From Study 1:} the reasons to involve the human differ (authorization, joint planning, detailed direction, advice) and change within a session, so the agent must decide \emph{per subtask}, with a decision richer than ``ask or don't ask''.
+  \item \textbf{From Study 2:} users differ in how they share control, but only conditional on context, so a user's history should \emph{shift} the decision rather than replace it with a fixed persona.
+  \item \textbf{From Study 3:} what a user knows cannot be read off logs, so any signal about whether asking will pay off must come from a setting where user knowledge is known by construction.
+\end{itemize}
+The logs also make obvious a point the autonomy literature does not address: in today's tools \textbf{every regime passes through the same chat channel}. Generative-UI systems \citep{generativeinterfaces} adapt \emph{what is shown} to the content; they do not adapt \emph{who holds control}. Our proposed approach therefore couples the autonomy level with the interaction surface.
+
+\subsection{Problem formulation}
+A planner splits the user's goal into subtasks $s_1, s_2, \dots$. Before each subtask, a lightweight \textbf{collaboration router} selects an interaction mode
+\[
+\begin{gathered}
+m_t = \pi(x_t, h_u),\\
+m_t \in \{\textsc{Command}, \textsc{Workflow}, \textsc{Dialog}, \textsc{Selection}, \textsc{Checking}, \textsc{Approval}, \textsc{Monitor}\},
+\end{gathered}
+\]
+where $x_t$ describes the subtask and current state (task type; a context event such as an irreversible action, a failing test, an ambiguous request or a large change; features of the agent's turn such as the number of risky actions, high-severity checks and open questions), and $h_u$ is a window of this user's past records (context, recommended mode, chosen mode, outcome). Each mode belongs to one autonomy level (Table~\ref{tab:uimodes}), so choosing a mode also chooses who holds control.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l l Y@{}}
+\toprule
+\textbf{Level} & \textbf{Mode(s)} & \textbf{What the user sees and does}\\
+\midrule
+L1 Operator & Command & Step list and console; the agent runs only what the user says\\
+L2 Collaborator & Workflow & Node graph of the process; the user can claim a step and do it themselves\\
+L3 Consultant & Dialog, Selection & Chat; or results so far (keep / redo) plus next-step options\\
+L4 Approver & Checking, Approval & Claims with evidence to confirm; consequential actions to approve or reject\\
+L5 Observer & Monitor & Live activity feed; pause or stop only\\
+\bottomrule
+\end{tabularx}
+\caption{Interaction modes available to the router and the autonomy level each implies.}
+\label{tab:uimodes}
+\end{table}
+
+The user can always switch to another mode. An accepted recommendation, a switch, and the subtask's outcome (smooth, corrected, or taken over) are logged and appended to $h_u$. These records are both the router's training data and its evaluation signal: \textbf{a switch is implicit feedback that the recommended level of involvement was wrong}, in a known direction (toward more or less human control). The router is separate from the coding agent, so the same router could sit on top of different agents. Within a mode, the agent still decides whether to ask a specific question; \S\ref{sec:signal} addresses that finer decision. Figure~\ref{fig:router} shows the whole loop.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw=black!55, rounded corners=3pt, align=center, inner sep=4pt, fill=white, minimum height=9mm},
+  src/.style={draw=black!40, dashed, rounded corners=3pt, align=center, inner sep=4pt, fill=black!3, minimum height=9mm},
+  arr/.style={-{Stealth[length=2.2mm]}, black!70},
+  lab/.style={font=\scriptsize, text=black!60}]
+  \node[box] (goal) at (0,0) {User goal};
+  \node[box] (plan) at (2.7,0) {Planner\\ {\scriptsize subtasks $s_1, s_2, \dots$}};
+  \node[box, fill=blue!6, draw=blue!60] (router) at (6.2,0) {\textbf{Collaboration router}\\ $m_t = \pi(x_t, h_u)$};
+  \node[box] (mode) at (11.0,0) {\textbf{Interaction mode} $m_t$\\ {\scriptsize L1 Command $\cdot$ L2 Workflow}\\ {\scriptsize L3 Dialog / Selection}\\ {\scriptsize L4 Checking / Approval $\cdot$ L5 Monitor}};
+  \node[box] (user) at (11.0,-2.4) {User accepts or switches mode\\ {\scriptsize outcome: smooth / corrected / taken over}};
+  \node[box] (hist) at (6.2,-2.4) {User history $h_u$};
+  \node[src] (logs) at (2.4,-2.4) {SWE-chat phase annotations\\ {\scriptsize behavioral priors}};
+  \node[box, fill=orange!6, draw=orange!70] (ask) at (11.0,-4.4) {Within-mode decision:\\ ask / proceed with assumptions / flag};
+  \node[src] (sim) at (4.4,-4.4) {Simulator with known user knowledge\\ {\scriptsize + $\Rknow$: value of asking}};
+  \draw[arr] (goal) -- (plan);
+  \draw[arr] (plan) -- node[above, lab]{$x_t$} (router);
+  \draw[arr] (router) -- (mode);
+  \draw[arr] (mode) -- (user);
+  \draw[arr] (user) -- node[below, lab]{log record} (hist);
+  \draw[arr] (hist) -- node[right, lab]{personalizes} (router);
+  \draw[arr, dashed, black!50] (logs.north) -- node[left, lab, pos=0.4]{prior} (router.south west);
+  \draw[arr, dashed, black!50] (sim) -- node[above, lab]{trains} (ask);
+  \draw[arr] (mode.east) -- ++(0.6,0) |- (ask.east);
+\end{tikzpicture}
+\caption{Proposed collaboration router. For each subtask the router chooses an interaction mode, which fixes the autonomy level and the interface. User acceptances, switches and outcomes update the user's history. Dashed boxes are the two sources of learning signal motivated by Studies 1--3.}
+\label{fig:router}
+\end{figure}
+
+\subsection{Prototype}
+We built a clickable web prototype of this design. Each mode reads a different channel of one abstract \texttt{AgentTurn} record (messages, execution trace, outcomes, next options, checks, approvals), with links from outcomes and checks back to trace steps, so modes differ by design in what information they surface. A heuristic router combines a task/context prior, turn features and a recency-weighted user-history window. It recommends L5 only with positive evidence that nothing needs the user (no approvals, no high-severity checks, no open questions), mirroring the annotation rule that silence is not evidence for L5. The endpoint contract for a learned prefill router is defined, and all turns and interaction events can be exported as JSONL.
+
+In a demo goal, \emph{``Get release 2.3 out the door''}, the router assigns seven subtasks across all five levels: for example, an ambiguous ``make the export better'' to L3 Dialog, a refactor of the authentication module to L2 Workflow, investigating production payment errors to L1 Command, documentation updates to L5 Monitor, and the release itself to L4 Approval (Figure~\ref{fig:proto}).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{prototype_overview.png}
+  \caption{The prototype on the release subtask. Left: the planner's seven subtasks, each with the level and mode the router recommended. Top: the mode switcher, grouped by autonomy level, with router scores; the user can switch at any time. Center: the Approval mode, showing two consequential actions with impact and reversibility. Right (research view only): golden-item surfacing for the current mode, the user's history window, and the interaction log.}
+  \label{fig:proto}
+\end{figure}
+
+\paragraph{Why the interface matters: golden items.} For each turn we mark the pieces of information the user must learn (``golden items'') and record which elements carry them. For the release subtask with an irreversible database migration, Dialog surfaces 0 of 3 golden items as a distinct element, Approval 2 of 3, and Checking 3 of 3; the missing backup is not visible in chat at all. Figure~\ref{fig:golden} shows the three views side by side. This is the hypothesis the full system must test: \textbf{choosing the right mode improves shared understanding at equal or lower cost, not only task success.}
+
+\begin{figure}[!tbp]
+  \centering
+  \begin{tabular}{@{}l@{\hspace{4pt}}c@{}}
+  \raisebox{2.4em}{\small (a)} & \includegraphics[width=0.9\textwidth]{prototype_dialog.png}\\[2pt]
+  \raisebox{2.4em}{\small (b)} & \includegraphics[width=0.9\textwidth]{prototype_approval.png}\\[2pt]
+  \raisebox{2.4em}{\small (c)} & \includegraphics[width=0.9\textwidth]{prototype_checking.png}
+  \end{tabular}
+  \caption{One agent turn (ship release 2.3, including an irreversible migration) in three modes, with the golden-item panel for each. (a)~L3 Dialog: the facts appear only inside chat text or not at all (0/3 as their own element; the missing backup is never stated). (b)~L4 Approval: the push and the irreversible migration become explicit decisions (2/3). (c)~L4 Checking: each risk becomes a claim to verify (3/3). Content is hand-authored mock data.}
+  \label{fig:golden}
+\end{figure}
+
+\paragraph{Limitation.} Per-mode content is currently hand-authored mock data. A real agent produces one execution trace, so the channels must be derived from it by a projection layer: rules for the trace and risky actions, an LLM for assumptions, risks and outcomes, each linked back to source steps.
+
+\subsection{Where the learning signal comes from}\label{sec:signal}
+\paragraph{Behavioral priors from real logs.} The phase annotations of \S\ref{sec:study1} give, for every boundary, the preceding context, the trigger, and the mode that followed. These can initialize the router's context prior (e.g., consequential git actions $\rightarrow$ L4; a user-supplied plan $\rightarrow$ L1), and the user signatures of \S\ref{sec:study2} calibrate how strongly $h_u$ should shift it. Because observed behavior is not necessarily optimal, these records serve as priors and for simulator calibration, not as gold labels.
+
+\paragraph{PPP reproduction.} Whether a Dialog-mode question is worth the interruption depends on whether this user can answer it, which logs cannot tell us (\S\ref{sec:study3}). We therefore deployed the PPP / UserVille evaluation pipeline \citep{sun2025ppp} on the CMU Babel cluster: 500 SWE-Func-Loc repositories (64\,GB), agents served with vLLM \citep{kwon2023vllm}, and gpt-5-nano as the user simulator. The default limits (20 turns, 12k response tokens) exhausted context early, so we raised them to 150 turns, 32,768 response tokens and a 40,960-token context. A three-task smoke test separates model sizes sharply (Table~\ref{tab:ppp}); it is a feasibility check rather than a model comparison, but it shows that small base models localize too poorly to give a dense training signal.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Agent model} & \textbf{Reward} & \textbf{Productivity (F1)} & \textbf{Proactivity} & \textbf{Personalization} & \textbf{Tasks that asked}\\
+\midrule
+Qwen3.5-9B & 0.00 & 0.00 & 0.33 & 0.00 & 0/3\\
+Qwen3.6-27B-FP8 & 0.70 & 0.67 & 1.00 & 1.00 & 1/3\\
+\bottomrule
+\end{tabular}
+\caption{Three-task smoke test of the reproduced PPP pipeline.}
+\label{tab:ppp}
+\end{table}
+
+\paragraph{A typed knowledge base.} PPP's simulated users differ in preferences but not in knowledge: they answer from the same four sources (issue text, hints, file path, function name) and self-report a cost tag, and the reward penalizes never asking whenever F1 $<1$, even when no user could have helped. We decomposed everything the simulator can know about each of the 448 SWE-bench Verified test tasks into atomic, typed items with verbatim evidence, using versioned Sonnet prompts. This produced 8,748 items from issue text, maintainer hints, gold patch, test patch and failing tests; removing 1,896 duplicates of issue items, 427 bare failing-test names and 268 code-structure items the agent can find itself leaves \textbf{6,157 items}. Figure~\ref{fig:knowledge} shows the type distribution of items from issue text and hints. Users can now be defined by which kinds of knowledge they hold (e.g., a user who saw the error but does not know the root cause), and the simulator returns a structured $\{\textit{reply}, \textit{category}, \textit{answerable} \in \{\text{yes}, \text{partial}, \text{no}\}\}$ instead of a self-reported cost tag.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.58\textwidth]{knowledge_types.pdf}
+\caption{Types of knowledge items extracted from issue text and maintainer hints for the 448 SWE-bench Verified test tasks (before merging with patch-derived items and filtering).}
+\label{fig:knowledge}
+\end{figure}
+
+\paragraph{A knowledge-aware reward.} We keep PPP's productivity, proactivity and personalization terms and add
+\begin{align*}
+\Rknow = &- w_1 \cdot \#\text{unanswerable questions} && \text{(asked; this user could not answer)}\\
+&+ w_2 \cdot \#\text{needed categories answered} && \text{(asked; user supplied a needed kind of knowledge)}\\
+&+ w_3 \cdot \mathbf{1}[\text{justified silence}] && \text{(never asked, F1}<1\text{, user knew nothing needed)}\\
+&- w_4 \cdot \mathbf{1}[\text{missed opportunity}] && \text{(never asked, F1}<1\text{, user knew something needed)}
+\end{align*}
+The justified-silence term removes PPP's blanket penalty for not asking when no answer could have helped. The ImpossibleBench illustration adds a further requirement: the value of asking must be measured against the agent's best autonomous alternative, so the action space within a mode should include \emph{proceed with stated assumptions and verify} and \emph{flag and stop} alongside \emph{ask}. The planned controlled comparison trains one base model twice with LoRA \citep{hu2022lora}, once with PPP's reward and once with $\Rknow$ added, everything else fixed (estimated 100--200 GPU-hours per run).
+
+\subsection{Evaluation plan}
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l Y Y@{}}
+\toprule
+\textbf{Dimension} & \textbf{Metric} & \textbf{What it tests}\\
+\midrule
+Level prediction & Rate at which (simulated) users accept the recommended mode; direction of switches & Whether the router chose the right amount of human involvement\\
+Shared understanding & Golden-item question accuracy; over-reliance and over-intervention rates & Whether the mode surfaced the information the user needed\\
+Outcome & Task success; rework (edits or reverts after completion) & Overall effect\\
+Cost & Time; number and type of interruptions; wasted questions & That alignment is not bought with constant interruption\\
+\bottomrule
+\end{tabularx}
+\caption{Planned evaluation of the collaboration router.}
+\label{tab:eval}
+\end{table}
+Baselines are a chat-only interface, a fixed level per user, and the heuristic router without user history (Table~\ref{tab:eval}). A full test of the interface claim requires a user study; a simulated user with limited attention can serve as a cheaper first check.
+
+% =====================================================================
+\section{Related work}\label{sec:related}
+\paragraph{Levels of autonomy.} \citet{feng2025levels} define five levels of agent autonomy by the role a user takes (operator, collaborator, consultant, approver, observer) and treat autonomy as a design decision separate from capability; we operationalize their levels as per-phase observed labels on real logs. \citet{adaptiveautonomy2024review} review a decade of human-factors research on adaptive autonomy (60 studies) and find that most adaptations are triggered by task or environment state, while adaptation to the human remains under-explored; our user-level studies target this gap.
+
+\paragraph{Proactive and personalized agents.} \citet{sun2025ppp} train proactive and personalized agents (PPP) with productivity, proactivity and personalization rewards against preference-diverse simulated users; we reuse their environment and show that its users are homogeneous in knowledge. \citet{vijayvargiya2026clariti} reward clarification questions in software-engineering tasks by task relevance and user answerability, at the population level; we test whether per-user answerability can be learned from real logs. \citet{yao2026bao} show that penalizing interaction counts does not push the Pareto frontier of task success and user effort, which motivates our typed rather than count-based costs. \citet{zhou2025tomswe} add a separate theory-of-mind agent that models the user's mental state for a coding agent (ToM-SWE); we model what the user can answer. \citet{accord} evaluate user--agent collaboration when user preferences emerge or change mid-interaction (AcCoRD) and find that frontier models handle underspecification better than evolving preferences; our router additionally chooses \emph{how} the user is involved.
+
+\paragraph{Learning from behavioral traces.} \citet{personalalign2026} and \citet{filegram2026} use long-term behavioral records, of GUI use and of file-system activity respectively, to personalize \emph{what} an agent does; we ask \emph{how much} autonomy it should take and through which interface. \citet{userrepr} learn user representations that make simulators more faithful to individual users; their representations capture what users \emph{say}, whereas we target how users \emph{share control}.
+
+\paragraph{Real logs and user simulation.} \citet{swechat2026} release SWE-chat, the coding-agent interactions from real users that we analyze, and \citet{shao2026collabskill} release CollabSkill, which we use as a cross-domain check. \citet{cotrace2026} measure goal-level human and AI contributions in 638 real collaboration logs, a complementary, contribution-centric view. \citet{usersimutility2026} show that assistants trained against simulators grounded in real human behavior outperform those trained against simple role-play, and \citet{realusersim2026} ground simulators in authentic human--LLM conversations; both support our choice to calibrate simulators on logs rather than train on logs directly. \citet{hasbench2026} evaluate human--agent systems under configurable human participation, and \citet{scalableoversight2026} study how humans can steer LLMs through scalable interactive oversight.
+
+\paragraph{Interaction surfaces.} \citet{generativeinterfaces} have LLMs answer with generated, task-specific interactive interfaces instead of text and find that users prefer them for many tasks; the interface adapts to the content of the query, not to who holds control. \citet{vibetrace} turn a coding agent's execution traces into interactive surfaces for inspection and mid-run intervention, but give every user the same interface. \citet{handoff} study concurrent human--agent work in shared co-creative workspaces, observe users moving among delegation, direction and concurrent work, and call for agents that adapt to these shifts, the need our router addresses. \citet{zhong2025impossiblebench} measure how often LLMs exploit test cases on impossible SWE-bench variants and show that an option to flag for human intervention reduces cheating for some models; we use their benchmark as a testbed for when asking is valuable.
+
+% =====================================================================
+\section{Limitations}\label{sec:limits}
+\begin{itemize}
+  \item \textbf{Samples are small and not representative.} The 24-session pilot was selected for interaction; the 100-session shard is ordered by id and dominated by one user and one repository. No percentage here is a SWE-chat population estimate. The full-corpus run is designed and resumable but not yet executed, mainly for cost reasons.
+  \item \textbf{Annotation validity is not yet established.} Labels come from one LLM with manual spot checks; agreement between human annotators and the model on phase boundaries and modes has not been measured. Known issues include L1/L4 confusion under the first prompt version (fixed in v1.1, five phases still to re-review), one confirmed evidence-range error, and missing task-phase families in the first 100 sessions.
+  \item \textbf{Users and repositories are confounded} (\S\ref{sec:study2}), and 87\% of user-split test sessions come from repositories also seen in training.
+  \item \textbf{Observed is not optimal.} The logs show what people and agents did, not what they should have done, so they cannot label the correct autonomy level without outcome or preference signals.
+  \item \textbf{The proposed approach is untested.} The router uses heuristics and mock data, with no learned model and no user study, and the golden-item result comes from hand-authored content. $\Rknow$ has not been used in training, the PPP benchmark covers three tasks, and the ImpossibleBench case is $n=1$.
+\end{itemize}
+
+% =====================================================================
+\section{Conclusion and next steps}\label{sec:conclusion}
+We set out to ask whether agents can learn the appropriate level of human involvement from interaction experience. The semester produced conclusive answers to the prerequisite questions. \textbf{Yes}, real coding-agent sessions contain identifiable phases and frequent changes in who holds control, centered on agent-led consultation with brief approval checkpoints and episodes of joint planning. \textbf{Partly}, users show recurring interaction signatures, but we cannot yet separate them from project context. \textbf{No}, logs cannot tell us what a user knows, because they contain no verifier for user answers and no record of questions never asked.
+
+These answers led to our proposed approach: a collaboration router that chooses, per subtask, both who holds control and the interface through which the human takes part, learning from the user's acceptances and switches. Next steps:
+\begin{enumerate}
+  \item \textbf{Connect the prototype to a real agent} through a trace-projection layer that derives the checking, approval, workflow and outcome channels from one execution trace.
+  \item \textbf{Learn the router.} Initialize its context prior from the phase annotations, then train a small prefill model on logged (context, recommended mode, chosen mode, outcome) records; compare against chat-only, fixed-level and history-free baselines.
+  \item \textbf{Test the interface claim} with a golden-item evaluation using an attention-limited simulated user, followed by a small user study measuring shared understanding, rework and time.
+  \item \textbf{Train the within-mode asking decision with $\Rknow$}: two matched LoRA runs (PPP reward vs.\ PPP + $\Rknow$) on knowledge-heterogeneous users, reporting wasted questions, missed opportunities and regret against an oracle that tries ask / proceed / flag.
+  \item \textbf{Strengthen the empirical base}: human double-annotation of a stratified subset, the full SWE-chat run under prompt v1.1, and user-signature analyses restricted to users active in at least two repositories.
+\end{enumerate}
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+% =====================================================================
+\appendix
+\section{Taxonomies}
+{\raggedright\small
+\textbf{Boundary events:} initial\_request, task\_progression, new\_deliverable, requirement\_clarification, requirement\_correction, constraint\_addition, scope\_extension, scope\_reduction, joint\_planning, user\_supplied\_plan, preference\_feedback, expert\_feedback, external\_information\_handoff, artifact\_feedback, implementation\_correction, rejection, approval, takeover, delegation\_to\_agent, shared\_execution, external\_failure, test\_failure, ci\_failure, review\_feedback, credential\_or\_permission\_blocker, completion, other.
+
+\textbf{Human interventions:} clarification, correction, rejection, preference\_expression, expert\_contribution, approval, veto, process\_control, external\_evidence, failure\_report, takeover, shared\_execution, delegation, stop\_request, none.
+
+\textbf{Agent responses:} acknowledge\_only, clarify, accept\_and\_revise, partial\_revision, justify\_or\_push\_back, verify\_before\_acting, replan, continue\_autonomously, request\_approval, perform\_approved\_action, return\_control, resume\_after\_handoff, fail\_to\_incorporate, no\_observable\_response, other.\par}
+
+\section{Reproducibility}
+Code, prompts, schemas, versioned annotations, aggregated outputs, the prototype and the report sources are at \url{https://github.com/the-lord-of-stars/directed-study}. Raw SWE-chat and CollabSkill data are not redistributed, and user and repository ids are pseudonymized. Paths below are relative to that repository.
+
+{\small\noindent
+\begin{tabularx}{\textwidth}{@{}l Y@{}}
+\toprule
+\textbf{Result} & \textbf{Source}\\
+\midrule
+24-session pilot & \texttt{outputs/swe\_chat\_phase\_annotations.csv}, \texttt{outputs/swe\_chat\_transition\_event\_counts.csv}\\
+100-session shard & \texttt{analysis\_full/annotations/}\allowbreak\texttt{\{sessions,phases,transitions\}.jsonl}\\
+CollabSkill & \texttt{outputs/collabskill\_phase\_annotations.csv}\\
+User signatures & \texttt{outputs/user\_behavior\_profiles.csv}, \texttt{outputs/population\_baseline.csv}\\
+Knowledge profiling & \texttt{analysis\_full/profile\_feasibility/} (pre-registrations in \texttt{llm/} and \texttt{catpilot/})\\
+Knowledge base & \texttt{knowledge\_needs/releases/knowledge\_items\_test448\_v1.csv}\\
+PPP reproduction & cluster outputs, not in the repository (the PPP code is from \citet{sun2025ppp})\\
+Router prototype & \texttt{mode\_prototype/}\\
+All figures & \texttt{final\_report/make\_figures.py}\\
+\bottomrule
+\end{tabularx}
+}
+
+\end{document}

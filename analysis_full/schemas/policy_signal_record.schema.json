@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "policy_signal_record",
+  "type": "object",
+  "required": ["session_id", "source_turn_id", "candidate_router_action",
+    "explicitness", "confidence", "annotation_version"],
+  "properties": {
+    "session_id": {"type": "string"},
+    "user_id": {"type": ["string", "null"]},
+    "source_turn_id": {"type": "integer"},
+    "candidate_router_action": {"type": "string", "enum": [
+      "continue_autonomously", "ask_information", "ask_preference",
+      "request_review", "request_approval", "joint_plan", "handoff_control", "stop"]},
+    "trigger_action_or_context": {"type": "string"},
+    "preferred_human_role": {"type": "string"},
+    "scope": {"type": "string", "enum": [
+      "single_action", "file_or_component", "subtask", "session",
+      "repository", "cross_session", "unclear"]},
+    "duration": {"type": "string", "enum": [
+      "one_time", "until_phase_end", "until_task_end", "until_revoked", "unknown"]},
+    "explicitness": {"type": "string", "enum": ["explicit", "strongly_implied", "weakly_implied"]},
+    "evidence": {"type": "string"},
+    "confidence": {"type": "string", "enum": ["High", "Medium", "Low"]},
+    "observed_not_optimal": {"type": "boolean"},
+    "annotation_version": {"type": "string"}
+  }
+}

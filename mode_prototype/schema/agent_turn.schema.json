@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent_turn.schema.json",
+  "title": "AgentTurn",
+  "description": "One agent turn with separate channels. Each UI mode reads a different channel, so each mode shows different information: dialog -> messages, workflow -> trace, selection -> outcomes + next_options, checking -> checks, approval -> approvals. golden_items is evaluation-only.",
+  "type": "object",
+  "required": ["id", "title", "task_type", "context_event", "summary", "messages", "trace", "outcomes", "checks", "approvals"],
+  "properties": {
+    "id": { "type": "string" },
+    "title": { "type": "string" },
+    "task_type": { "enum": ["bug_fix", "refactor", "new_feature", "deploy", "requirements", "other"] },
+    "context_event": { "enum": ["test_failure", "large_change", "design_choice", "consequential_action", "ambiguous_request", "routine_progress"] },
+    "summary": { "type": "string" },
+
+    "messages": {
+      "description": "DIALOG channel: what the agent says in natural language.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "role", "text"],
+        "properties": {
+          "id": { "type": "string" },
+          "role": { "enum": ["agent", "user"] },
+          "text": { "type": "string" },
+          "asks_user": { "type": "boolean" },
+          "mentions": { "type": "array", "items": { "type": "string" }, "description": "golden_item ids this message mentions in prose" }
+        }
+      }
+    },
+
+    "trace": {
+      "description": "WORKFLOW channel: the process as a graph of steps; each node has its own detail.",
+      "type": "object",
+      "required": ["nodes"],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "label", "kind", "status"],
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" },
+              "kind": { "enum": ["read", "edit", "run", "test", "decide", "ask", "plan"] },
+              "status": { "enum": ["done", "failed", "running", "pending", "blocked", "skipped"] },
+              "deps": { "type": "array", "items": { "type": "string" } },
+              "detail": {
+                "type": "object",
+                "properties": {
+                  "text": { "type": "string" },
+                  "files": { "type": "array", "items": { "type": "string" } },
+                  "command": { "type": "string" },
+                  "output": { "type": "string" },
+                  "diff": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    "outcomes": {
+      "description": "SELECTION channel: results produced so far, which the user can keep or send back.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "detail": { "type": "string" },
+          "status": { "enum": ["done", "partial", "not_verified"] },
+          "node_ids": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "next_options": {
+      "description": "SELECTION channel: directions the user can pick for what happens next.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label"],
+        "properties": {
+          "id": { "type": "string" }, "label": { "type": "string" },
+          "pros": { "type": "string" }, "cons": { "type": "string" },
+          "recommended": { "type": "boolean" }
+        }
+      }
+    },
+
+    "checks": {
+      "description": "CHECKING channel: claims the user should verify, each with evidence.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "title"],
+        "properties": {
+          "id": { "type": "string" },
+          "kind": { "enum": ["assumption", "risk", "test", "decision", "coverage"] },
+          "title": { "type": "string" },
+          "evidence": { "type": "string" },
+          "severity": { "enum": ["low", "medium", "high"] },
+          "node_ids": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+
+    "approvals": {
+      "description": "APPROVAL channel: consequential actions waiting for go/no-go.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "action", "kind"],
+        "properties": {
+          "id": { "type": "string" },
+          "action": { "type": "string" },
+          "kind": { "enum": ["push", "deploy", "migrate", "delete", "install", "commit", "run"] },
+          "reversible": { "type": "boolean" },
+          "why": { "type": "string" },
+          "impact": { "type": "string" }
+        }
+      }
+    },
+
+    "golden_items": {
+      "description": "Evaluation only. A golden item is one piece of information the user must learn; ids lists every element (node, outcome, check, approval) that carries it in some mode.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "ids"],
+        "properties": {
+          "id": { "type": "string" }, "label": { "type": "string" },
+          "ids": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

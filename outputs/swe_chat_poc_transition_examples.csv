@@ -1,0 +1,9 @@
+session_id,paper_aligned_mode,interaction_event,interpretation
+d8bda4a8-7745-40b9-be81-e42b23525140,L3 → L4 → L3,Process guidance → PR authorization → CI failure,"Agent leads; user consults on workflow, briefly approves, then resumes feedback."
+ses_331b97956ffeOFjrpl1iaJnkcc,L2,Shared deployment and review execution,Human runs commands and review tool while agent diagnoses and modifies.
+6c4daa34-f968-416f-a5ec-7bf4a15ee0d8,L3 → L4 → L3,Visual rejection → commit approval → CI failure,Approval is a checkpoint; later failure returns the interaction to consultation.
+96bfa430-efb3-41e3-8283-a3aab3608a74,L3 → L4,Visual preference feedback → commit/push,Specific corrections remain L3 because the agent performs the modifications.
+632d0956-2a3b-416a-a1cd-f79c86987767,L3 → L2 → L4,Agent-led work → joint architecture → proceed,Joint planning is L2; “Let’s do it” creates an approval checkpoint.
+5666400b-e652-49ea-ac62-99bed58d07e9,L3,Wrong implementation target,Strong correction does not imply L1 when the agent still owns implementation.
+3f4d704b-5a12-46cb-be73-e7c46900d900,L3 → L4,Preference refinement → /commit --auto,"Commit is approval evidence, not human takeover."
+ses_331b97956ffeOFjrpl1iaJnkcc,L2 takeover event,Human explicitly takes over review,“I’m going to be running the review tool myself” is genuine control transfer.
